@@ -1,0 +1,19 @@
+{
+  "name": "Heroic Hashers Explorer",
+  "short_name": "Heroic Hashers",
+  "description": "Multi-Chain Block Explorer - Search blocks, transactions, and addresses across the decentralized ecosystem",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0b0f",
+  "theme_color": "#0a0b0f",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64",
+      "type": "image/x-icon"
+    }
+  ],
+  "categories": ["finance", "utilities"],
+  "lang": "en"
+}
