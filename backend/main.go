@@ -119,7 +119,14 @@ func main() {
 
 	// CORS Setup
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+		AllowOrigins: []string{
+			"http://localhost:3000",
+			"http://127.0.0.1:3000",
+			"https://explorer.kriptokyng.com",
+			"https://www.explorer.kriptokyng.com",
+			"https://kriptokyng.com",
+			"https://www.kriptokyng.com",
+		},
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Admin-Token"},
 		AllowCredentials: true,
@@ -312,7 +319,7 @@ func main() {
 			network := getExactNetworkSymbol(c)
 			id := c.Param("id")
 			var block models.Block
-			
+
 			var result *gorm.DB
 			// Try parsing as block height first
 			if num, err := strconv.ParseInt(id, 10, 64); err == nil {
@@ -578,7 +585,7 @@ func main() {
 				if interval == "weekly" {
 					year, week := t.ISOWeek()
 					key = fmt.Sprintf("%04d-W%02d", year, week)
-					startTS = e.Timestamp 
+					startTS = e.Timestamp
 				} else {
 					key = t.Format("2006-01")
 					startTS = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location()).Unix()
@@ -588,7 +595,7 @@ func main() {
 					statsMap[key] = &IntervalStats{Timestamp: startTS}
 					keys = append(keys, key)
 				}
-				
+
 				statsMap[key].Balance = currentBalance
 				if e.Type == "credit" {
 					statsMap[key].Credit += e.Value
@@ -942,7 +949,7 @@ func main() {
 				c.AbortWithStatus(http.StatusInternalServerError)
 				return
 			}
-			
+
 			if err := cmd.Start(); err != nil {
 				c.AbortWithStatus(http.StatusInternalServerError)
 				return
@@ -1050,20 +1057,19 @@ func main() {
 				db.DB.Model(&models.Address{}).Where("network = ?", net.Symbol).Count(&ac)
 
 				syncPct := float64(0)
-				if net.LastHeight > 0 && bc > 0 {
-					// Get the latest block number from RPC stored in network
-					rpcHeight := net.LastHeight
-					if rpcHeight > 0 {
-						var latestBlock models.Block
-						db.DB.Where("network = ?", net.Symbol).Order("number desc").First(&latestBlock)
-						if latestBlock.Number > 0 {
-							syncPct = float64(latestBlock.Number) / float64(rpcHeight) * 100
-							if syncPct > 100 {
-								syncPct = 100
-							}
+			if net.IsEnabled {
+				rpcHeight, err := rpc.GetLatestBlockCount(net.Symbol)
+				if err == nil && rpcHeight > 0 {
+					var latestBlock models.Block
+					db.DB.Where("network = ?", net.Symbol).Order("number desc").First(&latestBlock)
+					if latestBlock.Number > 0 {
+						syncPct = float64(latestBlock.Number) / float64(rpcHeight) * 100
+						if syncPct > 100 {
+							syncPct = 100
 						}
 					}
 				}
+			}
 
 				netStats = append(netStats, NetworkStats{
 					Symbol:      net.Symbol,

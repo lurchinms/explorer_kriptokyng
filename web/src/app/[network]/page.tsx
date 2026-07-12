@@ -13,7 +13,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // Try to fetch coin info for better SEO if needed, or just use naming convention
   return {
     title: `${networkUpper} Explorer | ${config.siteName}`,
-    description: `Real-time blockchain explorer for ${networkUpper}. View latest blocks, transactions, and address statistics on the HeroicHashers multi-chain platform.`,
+    description: `Real-time blockchain explorer for ${networkUpper}. View latest blocks, transactions, and address statistics on the Kriptokyng multi-chain platform.`,
     keywords: `${networkUpper}, block explorer, blockchain, crypto, ${config.siteKeywords}`,
     openGraph: {
       title: `${networkUpper} Blockchain Explorer`,

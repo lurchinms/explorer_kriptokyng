@@ -129,7 +129,7 @@ export default function SettingsPage() {
                 <input
                   value={settings.site_name || ""}
                   onChange={(e) => updateKey("site_name", e.target.value)}
-                  placeholder="e.g. HeroicHashers"
+                  placeholder="e.g. Kriptokyng"
                   className="w-full h-11 px-4 bg-accent/50 border border-border rounded-xl text-sm outline-none focus:border-blue-500/50"
                 />
               </div>

@@ -19,7 +19,7 @@ import { getSiteSettings } from "@/lib/settings";
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettings();
-  const siteName = settings.site_name || "HeroicHashers";
+  const siteName = settings.site_name || "Kriptokyng";
   const siteTag = settings.site_tag || "Multi-Chain Explorer";
   
   // Cache busting timestamp

@@ -1,6 +1,6 @@
 {
-  "name": "Heroic Hashers Explorer",
-  "short_name": "Heroic Hashers",
+  "name": "Kriptokyng Explorer",
+  "short_name": "Kriptokyng",
   "description": "Multi-Chain Block Explorer - Search blocks, transactions, and addresses across the decentralized ecosystem",
   "start_url": "/",
   "display": "standalone",

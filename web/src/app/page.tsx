@@ -1,15 +1,16 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import {
-  Database, Activity, Search, Server, Layers, Clock, Blocks, ChevronRight, Hash
-} from "lucide-react";
+import { AdBanner } from "@/components/AdBanner";
+import { Navbar } from "@/components/Navbar";
+import { NewsSection } from "@/components/NewsSection";
 import { config } from "@/lib/config";
 import { CoinInfo, abbreviateNumber } from "@/lib/types";
-import { Navbar } from "@/components/Navbar";
-import { AdBanner } from "@/components/AdBanner";
-import { NewsSection } from "@/components/NewsSection";
+import {
+  ChevronRight,
+  Database
+} from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 
 export default function Home() {
   const [coins, setCoins] = useState<CoinInfo[]>([]);
@@ -40,18 +41,18 @@ export default function Home() {
       <section className="relative pt-24 pb-20 border-b border-white/5 overflow-hidden">
         {/* Subtle grid background */}
         <div className="absolute inset-0 bg-[linear-gradient(to_right,#8080800a_1px,transparent_1px),linear-gradient(to_bottom,#8080800a_1px,transparent_1px)] bg-[size:24px_24px]"></div>
-        
+
         <div className="container relative z-10 mx-auto px-6 max-w-5xl">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.03] border border-white/10 w-fit mb-8">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             <span className="text-[10px] font-bold text-[#888] uppercase tracking-widest">Network Status Operational</span>
           </div>
-          
+
           <h1 className="text-5xl md:text-7xl font-medium tracking-tight text-white mb-6 leading-[1.05]">
-            Multi-Chain Data. <br/>
+            Multi-Chain Data. <br />
             <span className="text-[#555]">Synchronized.</span>
           </h1>
-          
+
           <p className="text-lg text-[#888] max-w-2xl font-light leading-relaxed">
             A high-performance block explorer built for scale. Search blocks, transactions, and addresses across the entire decentralized ecosystem in real-time.
           </p>
@@ -80,6 +81,12 @@ export default function Home() {
         <div className="container mx-auto px-6 max-w-5xl">
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-xs font-bold text-[#888] uppercase tracking-widest">Supported Networks</h2>
+            <a
+              href="mailto:kriptokyng@gmail.com"
+              className="text-[10px] font-bold uppercase tracking-wider text-[#555] hover:text-white border border-white/10 hover:border-white/20 rounded-lg px-3 py-1.5 transition-colors"
+            >
+              List your coin
+            </a>
           </div>
 
           <div className="border border-white/5 rounded-2xl bg-white/[0.01] overflow-hidden divide-y divide-white/5">
@@ -144,7 +151,7 @@ export default function Home() {
                       <div className="text-[10px] text-[#555] uppercase tracking-widest mb-1.5 font-bold">Addresses</div>
                       <div className="text-sm font-mono text-[#ededed]">{abbreviateNumber(coin.addr_count)}</div>
                     </div>
-                    
+
                     <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#888] group-hover:text-white transition-colors">
                       <span className="hidden md:inline">Explore</span>
                       <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />

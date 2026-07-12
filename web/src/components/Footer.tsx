@@ -26,7 +26,7 @@ export function Footer() {
               Developed by <Link href={footerLink} target="_blank" className="text-foreground hover:text-primary transition-colors">Soosho</Link>
             </p>
             <p className="text-[10px] text-muted-foreground">
-              &copy; {new Date().getFullYear()} {settings.site_name || "HeroicHashers"}. All rights reserved.
+              &copy; {new Date().getFullYear()} {settings.site_name || "Kriptokyng"}. All rights reserved.
             </p>
           </div>
           

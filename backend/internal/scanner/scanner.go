@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"runtime"
 	"sync"
 	"time"
 
@@ -30,9 +31,10 @@ func btcToSatoshi(btc float64) int64 {
 }
 
 type Scanner struct {
-	rpc       *blockchain.MultiChainClient
-	activeNet sync.Map // map[string]context.CancelFunc
-	legacyNet sync.Map // map[string]bool
+	rpc              *blockchain.MultiChainClient
+	activeNet        sync.Map // map[string]context.CancelFunc
+	legacyNet        sync.Map // map[string]bool
+	registeredConfig sync.Map // map[string]string
 }
 
 func NewScanner(rpc *blockchain.MultiChainClient) *Scanner {
@@ -55,29 +57,45 @@ func (s *Scanner) networkManager() {
 		foundSymbols := make(map[string]bool)
 		for _, net := range networks {
 			foundSymbols[net.Symbol] = true
+			currentConfig := fmt.Sprintf("%s|%s|%s|%s|%s", net.Symbol, net.RpcHost, net.RpcPort, net.RpcUser, net.RpcPass)
 			_, isActive := s.activeNet.Load(net.Symbol)
+			prevConfig, _ := s.registeredConfig.Load(net.Symbol)
 
-			if net.IsEnabled && !isActive {
-				ctx, cancel := context.WithCancel(context.Background())
-				s.activeNet.Store(net.Symbol, cancel)
+			if net.IsEnabled {
+				if !isActive || prevConfig != currentConfig {
+					if isActive {
+						if cancel, ok := s.activeNet.Load(net.Symbol); ok {
+							cancel.(context.CancelFunc)()
+						}
+						s.activeNet.Delete(net.Symbol)
+						s.rpc.UnregisterNetwork(net.Symbol)
+						s.registeredConfig.Delete(net.Symbol)
+						log.Printf("[NetworkManager] RPC settings changed for %s, restarting scanner", net.Symbol)
+					}
 
-				err := s.rpc.RegisterNetwork(net)
-				if err != nil {
-					log.Printf("[NetworkManager] Failed to register %s: %v", net.Symbol, err)
-					s.activeNet.Delete(net.Symbol)
-					cancel()
-					continue
+					ctx, cancel := context.WithCancel(context.Background())
+					s.activeNet.Store(net.Symbol, cancel)
+
+					err := s.rpc.RegisterNetwork(net)
+					if err != nil {
+						log.Printf("[NetworkManager] Failed to register %s: %v", net.Symbol, err)
+						s.activeNet.Delete(net.Symbol)
+						cancel()
+						continue
+					}
+					s.registeredConfig.Store(net.Symbol, currentConfig)
+					go s.scanLoop(ctx, net.Symbol)
+					go s.repairLoop(ctx, net.Symbol)
+					log.Printf("[NetworkManager] Started scanner for %s", net.Symbol)
 				}
-				go s.scanLoop(ctx, net.Symbol)
-				go s.repairLoop(ctx, net.Symbol)
-				log.Printf("[NetworkManager] Started scanner for %s", net.Symbol)
-			} else if !net.IsEnabled && isActive {
+			} else if isActive {
 				if cancel, ok := s.activeNet.Load(net.Symbol); ok {
 					cancel.(context.CancelFunc)()
-					s.activeNet.Delete(net.Symbol)
-					s.rpc.UnregisterNetwork(net.Symbol)
-					log.Printf("[NetworkManager] Stopped scanner for %s (disabled)", net.Symbol)
 				}
+				s.activeNet.Delete(net.Symbol)
+				s.rpc.UnregisterNetwork(net.Symbol)
+				s.registeredConfig.Delete(net.Symbol)
+				log.Printf("[NetworkManager] Stopped scanner for %s (disabled)", net.Symbol)
 			}
 		}
 
@@ -89,6 +107,7 @@ func (s *Scanner) networkManager() {
 				cancel()
 				s.activeNet.Delete(symbol)
 				s.rpc.UnregisterNetwork(symbol)
+				s.registeredConfig.Delete(symbol)
 				log.Printf("[NetworkManager] Stopped scanner for %s (removed from DB)", symbol)
 			}
 			return true
@@ -171,7 +190,7 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 
 	log.Printf("[Scanner:%s] Syncing blocks %d → %d", network, startHeight, rpcHeight)
 
-	// --- Concurrency Setup ---
+	// --- Concurrency Setup (memory-bounded) ---
 	type fetchedBlockData struct {
 		hash           *chainhash.Hash
 		blockVerboseTx *btcjson.GetBlockVerboseTxResult
@@ -182,20 +201,22 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 		err            error
 	}
 
-	prefetchBuffer := make(map[int64]fetchedBlockData)
+	const prefetchMax = 5000 // max blocks to prefetch ahead of consumer (~2.5GB at 8GB budget)
+	prefetchBuffer := make(map[int64]fetchedBlockData, prefetchMax*2)
+	prefetchSlots := make(chan struct{}, prefetchMax)
 	var prefetchMutex sync.Mutex
 	var nextToFetch int64 = startHeight
-
-	// Use a semaphore to limit concurrent RPC requests for legacy TX fetching
 	legacyTxSem := make(chan struct{}, 100)
 
 	workerCount := 30
 	for i := 0; i < workerCount; i++ {
 		go func() {
 			for {
+				prefetchSlots <- struct{}{} // wait for a free slot
 				prefetchMutex.Lock()
 				if nextToFetch > rpcHeight {
 					prefetchMutex.Unlock()
+					<-prefetchSlots
 					return
 				}
 				h := nextToFetch
@@ -244,7 +265,7 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 							}(i, txidStr)
 						}
 						wg.Wait()
-						
+
 						// Filter out any nils
 						var validTxs []btcjson.TxRawResult
 						for _, t := range rawTxs {
@@ -256,13 +277,13 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 					}
 				}
 
-				prefetchMutex.Lock()
-				prefetchBuffer[h] = data
-				prefetchMutex.Unlock()
-			}
-		}()
-	}
-	// --- End Concurrency Setup ---
+			prefetchMutex.Lock()
+			prefetchBuffer[h] = data
+			prefetchMutex.Unlock()
+		}
+	}()
+}
+// --- End Concurrency Setup ---
 
 	for h := startHeight; h <= rpcHeight; h++ {
 		var data fetchedBlockData
@@ -277,6 +298,7 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 			prefetchMutex.Unlock()
 			time.Sleep(10 * time.Millisecond)
 		}
+		<-prefetchSlots // free one slot for the next block to be fetched
 
 		if data.err != nil {
 			return fmt.Errorf("failed to fetch block %d: %w", h, data.err)
@@ -319,7 +341,7 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 			}
 
 			s.ProcessBlockDetailsTx(network, dummyBlock, nil)
-			
+
 			db.DB.Model(&models.Network{}).Where("symbol = ?", network).
 				Updates(map[string]interface{}{
 					"last_height": h,
@@ -328,6 +350,7 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 
 			if h%500 == 0 || h == rpcHeight {
 				log.Printf("[Scanner:%s] Block #%d / %d (%.1f%%) (legacy mode)", network, h, rpcHeight, float64(h)/float64(rpcHeight)*100)
+				runtime.GC()
 			}
 			continue
 		}
@@ -369,6 +392,7 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 
 		if h%500 == 0 || h == rpcHeight {
 			log.Printf("[Scanner:%s] Block #%d / %d (%.1f%%)", network, h, rpcHeight, float64(h)/float64(rpcHeight)*100)
+			runtime.GC()
 		}
 	}
 
@@ -514,7 +538,7 @@ func (s *Scanner) ProcessBlockDetails(network string, blockVerbose *btcjson.GetB
 	var fetchErr error
 
 	// Use a semaphore to limit concurrent RPC requests to prevent node overload
-	sem := make(chan struct{}, 50) 
+	sem := make(chan struct{}, 50)
 
 	for i, txidStr := range blockVerbose.Tx {
 		wg.Add(1)

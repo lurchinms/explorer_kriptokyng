@@ -129,7 +129,7 @@ func SeedNetworks() {
 		DB.Where("symbol = ?", symbol).First(&net)
 
 		rpc := config.AppConfig.GetRPC(symbol)
-		
+
 		networkData := models.Network{
 			Name:        strings.ToUpper(symbol),
 			Symbol:      symbol,
@@ -180,57 +180,34 @@ func SeedNetworks() {
 		if net.ID == 0 {
 			DB.Create(&networkData)
 			log.Printf("[Seeder] Created new network: %s", symbol)
-		} else {
-			// Update settings from seeder/env if already exists, 
-			// but only fields that are likely to be managed by code/env
-			updates := map[string]interface{}{
-				"rpc_host":   rpc.Host,
-				"rpc_port":   rpc.Port,
-				"rpc_user":   rpc.User,
-				"rpc_pass":   rpc.Pass,
-				"is_enabled": true,
-			}
-			
-			// If it's a new deployment and logo/desc is empty, fill it with defaults
-			if net.LogoURL == "" {
-				updates["logo_url"] = networkData.LogoURL
-				updates["name"] = networkData.Name
-				updates["coin_name"] = networkData.CoinName
-				updates["description"] = networkData.Description
-				updates["algorithm"] = networkData.Algorithm
-				updates["block_time_seconds"] = networkData.BlockTimeSecs
-				updates["block_reward"] = networkData.BlockReward
-				updates["price_api_url"] = networkData.PriceAPIURL
-				updates["website"] = networkData.Website
-				updates["github"] = networkData.Github
-				updates["twitter"] = networkData.Twitter
-			}
-
-			DB.Model(&net).Updates(updates)
 		}
 	}
 
 }
+
 func SeedSettings() {
 	defaultSettings := map[string]string{
-		"site_name":        "HeroicHashers Multi-Chain Explorer",
-		"site_tag":         "Advanced Blockchain Explorer",
-		"site_description": "Advanced blockchain explorer for BC2, WJK, and other networks. Track blocks, transactions, and addresses in real-time.",
-		"site_keywords":    "blockchain, explorer, bitcoinii, bc2, wojakcoin, wjk, crypto, tracker",
-		"favicon_url":      "/favicon.ico",
-		"og_image_url":     "",
+		"site_name":           "Kryptokyng Multi-Chain Explorer",
+		"site_tag":            "Kryptokyng Blockchain Explorer",
+		"site_description":    "Kryptokyng blockchain explorer for BC2, WJK, and other networks. Track blocks, transactions, and addresses in real-time.",
+		"site_keywords":       "kryptokyng, blockchain, explorer, bitcoinii, bc2, wojakcoin, wjk, crypto, tracker",
+		"favicon_url":         "/favicon.ico",
+		"og_image_url":        "",
 		"google_analytics_id": "",
 	}
 
 	for key, value := range defaultSettings {
 		var setting models.Setting
 		if err := DB.Where("key = ?", key).First(&setting).Error; err != nil {
-			// Key not found, create it
-			DB.Create(&models.Setting{
-				Key:   key,
-				Value: value,
-			})
+			DB.Create(&models.Setting{Key: key, Value: value})
 			log.Printf("[Seeder] Created default setting: %s", key)
+			continue
+		}
+
+		needsUpdate := setting.Value == "" || strings.Contains(strings.ToLower(setting.Value), "heroichashers") || setting.Value != value
+		if needsUpdate {
+			DB.Model(&setting).Update("value", value)
+			log.Printf("[Seeder] Updated existing setting: %s", key)
 		}
 	}
 }
