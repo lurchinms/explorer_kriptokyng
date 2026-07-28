@@ -1,0 +1,35 @@
+                                  List of indexes
+ Schema |               Name               | Type  |  Owner   |        Table        
+--------+----------------------------------+-------+----------+---------------------
+ public | addresses_pkey                   | index | explorer | addresses
+ public | advertisements_pkey              | index | explorer | advertisements
+ public | blocks_pkey                      | index | explorer | blocks
+ public | idx_addr_net_addr                | index | explorer | addresses
+ public | idx_addresses_deleted_at         | index | explorer | addresses
+ public | idx_advertisements_deleted_at    | index | explorer | advertisements
+ public | idx_advertisements_is_active     | index | explorer | advertisements
+ public | idx_advertisements_placement     | index | explorer | advertisements
+ public | idx_block_net_hash               | index | explorer | blocks
+ public | idx_block_net_num                | index | explorer | blocks
+ public | idx_block_network                | index | explorer | blocks
+ public | idx_blocks_deleted_at            | index | explorer | blocks
+ public | idx_blocks_is_indexed            | index | explorer | blocks
+ public | idx_input_net_addr               | index | explorer | transaction_inputs
+ public | idx_networks_deleted_at          | index | explorer | networks
+ public | idx_networks_symbol              | index | explorer | networks
+ public | idx_output_net_addr              | index | explorer | transaction_outputs
+ public | idx_settings_key                 | index | explorer | settings
+ public | idx_transaction_inputs_tx_hash   | index | explorer | transaction_inputs
+ public | idx_transaction_outputs_is_spent | index | explorer | transaction_outputs
+ public | idx_transaction_outputs_tx_hash  | index | explorer | transaction_outputs
+ public | idx_transactions_block_hash      | index | explorer | transactions
+ public | idx_transactions_deleted_at      | index | explorer | transactions
+ public | idx_tx_net_hash                  | index | explorer | transactions
+ public | idx_tx_net_height                | index | explorer | transactions
+ public | networks_pkey                    | index | explorer | networks
+ public | settings_pkey                    | index | explorer | settings
+ public | transaction_inputs_pkey          | index | explorer | transaction_inputs
+ public | transaction_outputs_pkey         | index | explorer | transaction_outputs
+ public | transactions_pkey                | index | explorer | transactions
+(30 rows)
+

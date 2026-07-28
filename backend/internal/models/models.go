@@ -158,10 +158,14 @@ type Network struct {
 	PriceAPIURL      string         `gorm:"size:500" json:"price_api_url"`      // e.g. CoinGecko, CoinMarketCap API
 	CurrentPrice     float64        `gorm:"default:0" json:"current_price"`     // Last fetched price in USD (usually)
 	PriceChange24h   float64        `gorm:"default:0" json:"price_change_24h"`   // 24h percentage change
-	Algorithm        string         `gorm:"size:50" json:"algorithm"`           // e.g. SHA-256, Scrypt
-	BlockTimeSecs    int            `gorm:"column:block_time_seconds;default:0" json:"block_time_seconds"` // Target block time
-	BlockReward      float64        `gorm:"default:0" json:"block_reward"`      // Current block reward
-	CreatedAt        int64          `json:"created_at"`
+	Algorithm         string         `gorm:"size:50" json:"algorithm"`           // e.g. SHA-256, Scrypt
+	BlockTimeSecs     int            `gorm:"column:block_time_seconds;default:0" json:"block_time_seconds"` // Target block time
+	BlockReward       float64        `gorm:"default:0" json:"block_reward"`      // Current block reward
+	BlockCount        int64          `gorm:"default:0" json:"block_count"`        // Cached counter – updated by scanner
+	TxCount           int64          `gorm:"default:0" json:"tx_count"`           // Cached counter – updated by scanner
+	AddrCount         int64          `gorm:"default:0" json:"addr_count"`         // Cached counter – updated by scanner
+	CirculatingSupply int64          `gorm:"default:0" json:"circulating_supply"` // Cached counter – updated by scanner
+	CreatedAt         int64          `json:"created_at"`
 	UpdatedAt        int64          `json:"updated_at"`
 	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
 }

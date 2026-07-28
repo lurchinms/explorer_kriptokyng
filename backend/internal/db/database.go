@@ -72,6 +72,13 @@ func InitDB() *gorm.DB {
 	DB.Exec("ALTER TABLE networks ADD COLUMN IF NOT EXISTS current_price float8 DEFAULT 0")
 	DB.Exec("ALTER TABLE networks ADD COLUMN IF NOT EXISTS price_change_24h float8 DEFAULT 0")
 
+	// Ensure counter cache columns exist and backfill if needed
+	DB.Exec("ALTER TABLE networks ADD COLUMN IF NOT EXISTS block_count int8 DEFAULT 0")
+	DB.Exec("ALTER TABLE networks ADD COLUMN IF NOT EXISTS tx_count int8 DEFAULT 0")
+	DB.Exec("ALTER TABLE networks ADD COLUMN IF NOT EXISTS addr_count int8 DEFAULT 0")
+	DB.Exec("ALTER TABLE networks ADD COLUMN IF NOT EXISTS circulating_supply int8 DEFAULT 0")
+	backfillNetworkCounters(DB)
+
 	// Seed initial networks if empty
 	SeedNetworks()
 	// Seed initial settings if empty
@@ -118,6 +125,39 @@ func migrateColumnToSatoshi(database *gorm.DB, table, column string) {
 	database.Exec(fmt.Sprintf("UPDATE %s SET %s = 0 WHERE %s IS NULL", table, column, column))
 
 	log.Printf("[Migration] Successfully converted %s.%s to bigint", table, column)
+}
+
+// backfillNetworkCounters populates the cached counter columns from existing data.
+// This is a one-time migration that runs on startup if any counter is still zero.
+func backfillNetworkCounters(database *gorm.DB) {
+	var networks []models.Network
+	database.Find(&networks)
+
+	for _, net := range networks {
+		// Skip if already backfilled (block_count > 0)
+		if net.BlockCount > 0 {
+			continue
+		}
+
+		log.Printf("[Migration] Backfilling counters for %s...", net.Symbol)
+
+		var blockCount, txCount, addrCount, circSupply int64
+		database.Model(&models.Block{}).Where("network = ?", net.Symbol).Count(&blockCount)
+		database.Model(&models.Transaction{}).Where("network = ?", net.Symbol).Count(&txCount)
+		database.Model(&models.Address{}).Where("network = ?", net.Symbol).Count(&addrCount)
+		database.Model(&models.Address{}).Where("network = ?", net.Symbol).
+			Select("COALESCE(SUM(balance), 0)").Row().Scan(&circSupply)
+
+		database.Model(&net).Updates(map[string]interface{}{
+			"block_count":        blockCount,
+			"tx_count":           txCount,
+			"addr_count":         addrCount,
+			"circulating_supply": circSupply,
+		})
+
+		log.Printf("[Migration] %s backfilled: blocks=%d txs=%d addrs=%d supply=%d",
+			net.Symbol, blockCount, txCount, addrCount, circSupply)
+	}
 }
 
 func SeedNetworks() {

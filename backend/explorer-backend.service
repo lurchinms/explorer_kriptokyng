@@ -1,0 +1,22 @@
+[Unit]
+Description=Kriptokyng Explorer Backend (Go)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=pool
+WorkingDirectory=/home/pool/explorer_kriptokyng/backend
+ExecStart=/home/pool/explorer_kriptokyng/backend/backend
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=explorer-backend
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

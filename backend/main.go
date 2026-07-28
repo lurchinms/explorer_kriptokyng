@@ -21,6 +21,7 @@ import (
 	"btc-explorer/backend/internal/blockchain"
 	"btc-explorer/backend/internal/config"
 	"btc-explorer/backend/internal/db"
+	"btc-explorer/backend/internal/events"
 	"btc-explorer/backend/internal/models"
 	"btc-explorer/backend/internal/scanner"
 	"btc-explorer/backend/internal/services"
@@ -143,6 +144,30 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": "2.0.0"})
 	})
 
+	// --- SSE Live Updates ---
+	r.GET("/api/:network/events", func(c *gin.Context) {
+		network := getExactNetworkSymbol(c)
+
+		c.Writer.Header().Set("Content-Type", "text/event-stream")
+		c.Writer.Header().Set("Cache-Control", "no-cache")
+		c.Writer.Header().Set("Connection", "keep-alive")
+		c.Writer.Header().Set("X-Accel-Buffering", "no")
+
+		ch := events.DefaultHub.Subscribe(network)
+		defer events.DefaultHub.Unsubscribe(network, ch)
+
+		ctx := c.Request.Context()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case data := <-ch:
+				fmt.Fprintf(c.Writer, "data: %s\n\n", data)
+				c.Writer.Flush()
+			}
+		}
+	})
+
 	// --- News Endpoint ---
 	r.GET("/api/news", func(c *gin.Context) {
 		items := services.GetNewsService().GetItems()
@@ -185,14 +210,6 @@ func main() {
 
 		var coins []CoinResponse
 		for _, net := range networks {
-			var blockCount, txCount, addrCount int64
-			db.DB.Model(&models.Block{}).Where("network = ?", net.Symbol).Count(&blockCount)
-			db.DB.Model(&models.Transaction{}).Where("network = ?", net.Symbol).Count(&txCount)
-			db.DB.Model(&models.Address{}).Where("network = ?", net.Symbol).Count(&addrCount)
-
-			var circSupply int64
-			db.DB.Model(&models.Address{}).Where("network = ?", net.Symbol).Select("COALESCE(SUM(balance), 0)").Row().Scan(&circSupply)
-
 			coins = append(coins, CoinResponse{
 				ID:          net.ID,
 				Name:        net.Name,
@@ -216,10 +233,10 @@ func main() {
 				Algorithm:   net.Algorithm,
 				BlockTimeSecs: net.BlockTimeSecs,
 				BlockReward: net.BlockReward,
-				BlockCount:  blockCount,
-				TxCount:     txCount,
-				AddrCount:   addrCount,
-				CirculatingSupply: circSupply,
+				BlockCount:  net.BlockCount,
+				TxCount:     net.TxCount,
+				AddrCount:   net.AddrCount,
+				CirculatingSupply: net.CirculatingSupply,
 			})
 		}
 		c.JSON(http.StatusOK, coins)
@@ -239,22 +256,17 @@ func main() {
 				return
 			}
 
-			var blockCount, txCount, addrCount int64
-			db.DB.Model(&models.Block{}).Where("network = ?", network).Count(&blockCount)
-			db.DB.Model(&models.Transaction{}).Where("network = ?", network).Count(&txCount)
-			db.DB.Model(&models.Address{}).Where("network = ?", network).Count(&addrCount)
-
 			var latestBlock models.Block
 			db.DB.Where("network = ?", network).Order("number desc").First(&latestBlock)
 
 			c.JSON(http.StatusOK, gin.H{
-				"network":          net,
-				"indexed_blocks":   blockCount,
-				"indexed_txs":      txCount,
-				"indexed_addresses": addrCount,
-				"latest_height":    latestBlock.Number,
-				"latest_hash":      latestBlock.Hash,
-				"latest_timestamp": latestBlock.Timestamp,
+				"network":           net,
+				"indexed_blocks":    net.BlockCount,
+				"indexed_txs":       net.TxCount,
+				"indexed_addresses": net.AddrCount,
+				"latest_height":     latestBlock.Number,
+				"latest_hash":       latestBlock.Hash,
+				"latest_timestamp":  latestBlock.Timestamp,
 			})
 		})
 
@@ -263,8 +275,9 @@ func main() {
 			network := getExactNetworkSymbol(c)
 			page, limit, offset := getPaginationParams(c, 20)
 
-			var total int64
-			db.DB.Model(&models.Block{}).Where("network = ?", network).Count(&total)
+			var net models.Network
+			db.DB.Where("symbol = ?", network).First(&net)
+			total := net.BlockCount
 
 			var blocks []models.Block
 			db.DB.Where("network = ?", network).
@@ -288,12 +301,12 @@ func main() {
 			network := getExactNetworkSymbol(c)
 			page, limit, offset := getPaginationParams(c, 50)
 
-			var total int64
-			db.DB.Model(&models.Transaction{}).Where("network = ?", network).Count(&total)
+			var net models.Network
+			db.DB.Where("symbol = ?", network).First(&net)
+			total := net.TxCount
 
 			var txs []models.Transaction
-			result := db.DB.Preload("Inputs").Preload("Outputs").
-				Where("network = ?", network).
+			result := db.DB.Where("network = ?", network).
 				Order("id desc").Limit(limit).Offset(offset).Find(&txs)
 			if result.Error != nil {
 				log.Printf("GORM Error fetching %s txs: %v", network, result.Error)
@@ -431,17 +444,13 @@ func main() {
 				return
 			}
 
-			// Get transaction outputs (received / credits)
-			var outputs []models.TransactionOutput
-			db.DB.Where("network = ? AND address = ?", network, addressStr).
-				Order("id desc").Find(&outputs)
+			// Get total count for pagination using subqueries (fast with indexed composite keys)
+			var totalOutputs, totalInputs int64
+			db.DB.Model(&models.TransactionOutput{}).Where("network = ? AND address = ?", network, addressStr).Count(&totalOutputs)
+			db.DB.Model(&models.TransactionInput{}).Where("network = ? AND address = ?", network, addressStr).Count(&totalInputs)
+			total := totalOutputs + totalInputs
 
-			// Get transaction inputs (sent / debits)
-			var inputs []models.TransactionInput
-			db.DB.Where("network = ? AND address = ?", network, addressStr).
-				Order("id desc").Find(&inputs)
-
-			// Build a unified history sorted by ID desc
+			// Database-level paginated UNION query to avoid loading all rows into memory
 			type HistoryEntry struct {
 				ID        uint   `json:"-"`
 				TxHash    string `json:"tx_hash"`
@@ -453,47 +462,30 @@ func main() {
 			}
 
 			var history []HistoryEntry
-			for _, o := range outputs {
-				history = append(history, HistoryEntry{
-					ID:        o.ID,
-					TxHash:    o.TxHash,
-					Value:     o.Value,
-					Direction: "in",
-					VoutIndex: o.VoutIndex,
-					IsSpent:   o.IsSpent,
-					SpentBy:   o.SpentByTxHash,
-				})
-			}
-			for _, i := range inputs {
-				history = append(history, HistoryEntry{
-					ID:        i.ID,
-					TxHash:    i.TxHash,
-					Value:     i.Value,
-					Direction: "out",
-				})
-			}
+			unionSQL := `
+				SELECT id, tx_hash, value, direction, vout_index, is_spent, spent_by_tx_hash
+				FROM (
+					(SELECT id, tx_hash, value, 'in' AS direction, vout_index, is_spent, spent_by_tx_hash
+					 FROM transaction_outputs
+					 WHERE network = ? AND address = ?)
+					UNION ALL
+					(SELECT id, tx_hash, value, 'out' AS direction, CAST(0 AS int) AS vout_index, CAST(false AS boolean) AS is_spent, CAST('' AS text) AS spent_by_tx_hash
+					 FROM transaction_inputs
+					 WHERE network = ? AND address = ?)
+				) AS combined
+				ORDER BY id DESC LIMIT ? OFFSET ?`
 
-			// Actually sort the combined history
-			sort.Slice(history, func(i, j int) bool {
-				return history[i].ID > history[j].ID
-			})
-
-			// Paginate the combined history
-			total := int64(len(history))
-			end := offset + limit
-			if end > int(total) {
-				end = int(total)
-			}
-			var pagedHistory []HistoryEntry
-			if offset < int(total) {
-				pagedHistory = history[offset:end]
-			}
+			db.DB.Raw(unionSQL,
+				network, addressStr,
+				network, addressStr,
+				limit, offset,
+			).Scan(&history)
 
 			totalPages := int(math.Ceil(float64(total) / float64(limit)))
 
 			c.JSON(http.StatusOK, gin.H{
 				"address": addr,
-				"history": pagedHistory,
+				"history": history,
 				"meta": PaginationMeta{
 					Page:       page,
 					Limit:      limit,
@@ -1028,15 +1020,11 @@ func main() {
 		})
 
 		admin.GET("/stats", func(c *gin.Context) {
-			var blockCount, txCount, addrCount, netCount int64
-			db.DB.Model(&models.Block{}).Count(&blockCount)
-			db.DB.Model(&models.Transaction{}).Count(&txCount)
-			db.DB.Model(&models.Address{}).Count(&addrCount)
-			db.DB.Model(&models.Network{}).Count(&netCount)
-
-			// Per-network stats
+			// Use cached counters from networks table — instant, no COUNT queries
 			var networks []models.Network
 			db.DB.Find(&networks)
+
+			var totalBlocks, totalTxs, totalAddrs, activeNets int64
 
 			type NetworkStats struct {
 				Symbol      string  `json:"symbol"`
@@ -1049,45 +1037,71 @@ func main() {
 				SyncPercent float64 `json:"sync_percent"`
 			}
 
-			var netStats []NetworkStats
+			// Fetch RPC heights in parallel for sync percent
+			type rpcResult struct {
+				symbol string
+				height int64
+			}
+			rpcCh := make(chan rpcResult, len(networks))
 			for _, net := range networks {
-				var bc, tc, ac int64
-				db.DB.Model(&models.Block{}).Where("network = ?", net.Symbol).Count(&bc)
-				db.DB.Model(&models.Transaction{}).Where("network = ?", net.Symbol).Count(&tc)
-				db.DB.Model(&models.Address{}).Where("network = ?", net.Symbol).Count(&ac)
-
-				syncPct := float64(0)
-			if net.IsEnabled {
-				rpcHeight, err := rpc.GetLatestBlockCount(net.Symbol)
-				if err == nil && rpcHeight > 0 {
-					var latestBlock models.Block
-					db.DB.Where("network = ?", net.Symbol).Order("number desc").First(&latestBlock)
-					if latestBlock.Number > 0 {
-						syncPct = float64(latestBlock.Number) / float64(rpcHeight) * 100
-						if syncPct > 100 {
-							syncPct = 100
-						}
+				if !net.IsEnabled {
+					continue
+				}
+				activeNets++
+				go func(symbol string) {
+					h, err := rpc.GetLatestBlockCount(symbol)
+					if err != nil {
+						rpcCh <- rpcResult{symbol: symbol, height: 0}
+						return
 					}
+					rpcCh <- rpcResult{symbol: symbol, height: h}
+				}(net.Symbol)
+			}
+
+			// Collect RPC results with a timeout
+			rpcHeights := make(map[string]int64)
+			timeout := time.After(3 * time.Second)
+			for i := 0; i < int(activeNets); i++ {
+				select {
+				case r := <-rpcCh:
+					rpcHeights[r.symbol] = r.height
+				case <-timeout:
+					goto doneRPC
 				}
 			}
+		doneRPC:
+
+			var netStats []NetworkStats
+			for _, net := range networks {
+				totalBlocks += net.BlockCount
+				totalTxs += net.TxCount
+				totalAddrs += net.AddrCount
+
+				syncPct := float64(0)
+				if rpcH, ok := rpcHeights[net.Symbol]; ok && rpcH > 0 && net.LastHeight > 0 {
+					syncPct = float64(net.LastHeight) / float64(rpcH) * 100
+					if syncPct > 100 {
+						syncPct = 100
+					}
+				}
 
 				netStats = append(netStats, NetworkStats{
 					Symbol:      net.Symbol,
 					Name:        net.Name,
 					IsEnabled:   net.IsEnabled,
 					LastHeight:  net.LastHeight,
-					BlockCount:  bc,
-					TxCount:     tc,
-					AddrCount:   ac,
+					BlockCount:  net.BlockCount,
+					TxCount:     net.TxCount,
+					AddrCount:   net.AddrCount,
 					SyncPercent: syncPct,
 				})
 			}
 
 			c.JSON(http.StatusOK, gin.H{
-				"total_blocks":    blockCount,
-				"total_txs":       txCount,
-				"total_addresses": addrCount,
-				"active_networks": netCount,
+				"total_blocks":    totalBlocks,
+				"total_txs":       totalTxs,
+				"total_addresses": totalAddrs,
+				"active_networks": activeNets,
 				"networks":        netStats,
 				"server":          getServerStats(),
 			})

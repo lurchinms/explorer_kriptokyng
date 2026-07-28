@@ -11,6 +11,7 @@ import (
 
 	"btc-explorer/backend/internal/blockchain"
 	"btc-explorer/backend/internal/db"
+	"btc-explorer/backend/internal/events"
 	"btc-explorer/backend/internal/models"
 	"github.com/btcsuite/btcd/btcjson"
 	"github.com/btcsuite/btcd/chaincfg/chainhash"
@@ -166,8 +167,14 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 
 	startHeight := latestDBBlock.Number + 1
 	if latestDBBlock.ID == 0 {
-		// First sync: start from genesis
+		// First sync: start from genesis — but some chains start at block 1
 		startHeight = 0
+		if _, err := s.rpc.GetBlockHash(network, 0); err != nil {
+			if _, err2 := s.rpc.GetBlockHash(network, 1); err2 == nil {
+				startHeight = 1
+				log.Printf("[Scanner:%s] Chain starts at block 1 (block 0 not found)", network)
+			}
+		}
 	}
 
 	// Reorg detection: verify our latest DB block still matches the chain
@@ -259,9 +266,8 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 								rawTx, err := s.rpc.GetRawTransactionVerbose(network, txhash)
 								if err == nil && rawTx != nil {
 									rawTxs[index] = *rawTx
-								} else {
-									data.err = err
 								}
+								// Silently skip TXs not indexed (e.g. genesis coinbase)
 							}(i, txidStr)
 						}
 						wg.Wait()
@@ -318,29 +324,29 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 				Bits:       data.blockVerbose.Bits,
 				Nonce:      uint32(data.blockVerbose.Nonce),
 				Difficulty: data.blockVerbose.Difficulty,
-				TxCount:    len(data.blockVerbose.Tx),
+				TxCount:    len(data.legacyTxs),
 				Network:    network,
 				IsIndexed:  false,
 			}
 			db.DB.Where("network = ? AND hash = ?", network, block.Hash).Attrs(block).FirstOrCreate(&block)
 
-			// Construct dummy block TxResult
-			dummyBlock := &btcjson.GetBlockVerboseTxResult{
-				Hash:          data.blockVerbose.Hash,
-				Height:        data.blockVerbose.Height,
-				Time:          data.blockVerbose.Time,
-				PreviousHash:  data.blockVerbose.PreviousHash,
-				MerkleRoot:    data.blockVerbose.MerkleRoot,
-				Version:       data.blockVerbose.Version,
-				Size:          data.blockVerbose.Size,
-				Weight:        data.blockVerbose.Weight,
-				Bits:          data.blockVerbose.Bits,
-				Nonce:         uint32(data.blockVerbose.Nonce),
-				Difficulty:    data.blockVerbose.Difficulty,
-				Tx:            data.legacyTxs,
+			if len(data.legacyTxs) > 0 {
+				dummyBlock := &btcjson.GetBlockVerboseTxResult{
+					Hash:          data.blockVerbose.Hash,
+					Height:        data.blockVerbose.Height,
+					Time:          data.blockVerbose.Time,
+					PreviousHash:  data.blockVerbose.PreviousHash,
+					MerkleRoot:    data.blockVerbose.MerkleRoot,
+					Version:       data.blockVerbose.Version,
+					Size:          data.blockVerbose.Size,
+					Weight:        data.blockVerbose.Weight,
+					Bits:          data.blockVerbose.Bits,
+					Nonce:         uint32(data.blockVerbose.Nonce),
+					Difficulty:    data.blockVerbose.Difficulty,
+					Tx:            data.legacyTxs,
+				}
+				s.ProcessBlockDetailsTx(network, dummyBlock, nil)
 			}
-
-			s.ProcessBlockDetailsTx(network, dummyBlock, nil)
 
 			db.DB.Model(&models.Network{}).Where("symbol = ?", network).
 				Updates(map[string]interface{}{
@@ -466,6 +472,20 @@ func (s *Scanner) handleReorg(network string, fromHeight int64) {
 	// Delete blocks
 	db.DB.Where("network = ? AND number > ?", network, fromHeight).Delete(&models.Block{})
 
+	if len(blocks) > 0 {
+		blockHashes := make([]string, len(blocks))
+		for i, b := range blocks {
+			blockHashes[i] = b.Hash
+		}
+		var removedTxCount int64
+		db.DB.Model(&models.Transaction{}).Where("network = ? AND block_hash IN ?", network, blockHashes).Count(&removedTxCount)
+
+		db.DB.Model(&models.Network{}).Where("symbol = ?", network).Updates(map[string]interface{}{
+			"block_count": gorm.Expr("GREATEST(block_count - ?, 0)", len(blocks)),
+			"tx_count":    gorm.Expr("GREATEST(tx_count - ?, 0)", removedTxCount),
+		})
+	}
+
 	log.Printf("[Scanner:%s] Rollback complete. Removed %d blocks.", network, len(blocks))
 }
 
@@ -586,6 +606,13 @@ func (s *Scanner) ProcessBlockDetails(network string, blockVerbose *btcjson.GetB
 // ProcessBlockDetailsTx indexes all transactions from a GetBlockVerboseTxResult (verbosity=2).
 // All TX data is already in the response — no additional RPC calls needed.
 func (s *Scanner) ProcessBlockDetailsTx(network string, block *btcjson.GetBlockVerboseTxResult, rawBlock map[string]interface{}) {
+	// Check if block was already fully indexed to avoid double-counting counters
+	var existingBlock models.Block
+	alreadyIndexed := false
+	if db.DB.Where("network = ? AND hash = ?", network, block.Hash).First(&existingBlock).Error == nil {
+		alreadyIndexed = existingBlock.IsIndexed
+	}
+
 	tx := db.DB.Begin()
 	defer tx.Rollback()
 
@@ -593,6 +620,9 @@ func (s *Scanner) ProcessBlockDetailsTx(network string, block *btcjson.GetBlockV
 		tx.Model(&models.Block{}).Where("network = ? AND hash = ?", network, block.Hash).
 			Update("is_indexed", true)
 		tx.Commit()
+		if !alreadyIndexed {
+			db.DB.Model(&models.Network{}).Where("symbol = ?", network).Update("block_count", gorm.Expr("block_count + 1"))
+		}
 		return
 	}
 
@@ -630,6 +660,24 @@ func (s *Scanner) ProcessBlockDetailsTx(network string, block *btcjson.GetBlockV
 		Update("is_indexed", true)
 
 	tx.Commit()
+
+	// Increment cached counters on the network (only for newly-indexed blocks)
+	if !alreadyIndexed {
+		db.DB.Model(&models.Network{}).Where("symbol = ?", network).Updates(map[string]interface{}{
+			"block_count": gorm.Expr("block_count + 1"),
+			"tx_count":    gorm.Expr("tx_count + ?", len(block.Tx)),
+		})
+
+		// Push live event to SSE subscribers
+		events.DefaultHub.PublishBlock(network, events.BlockEvent{
+			Network: network,
+			Number:  block.Height,
+			Hash:    block.Hash,
+			TxCount: len(block.Tx),
+			Time:    block.Time,
+			Size:    int32(block.Size),
+		})
+	}
 }
 
 // processTransactionFromRaw indexes a single transaction from the raw TX data already in the block response.
@@ -797,12 +845,12 @@ func (s *Scanner) processTransactionFromRaw(dbTx *gorm.DB, network string, rawTx
 }
 
 // updateAddressBalance atomically updates an address's balance, using upsert.
-func (s *Scanner) updateAddressBalance(dbTx *gorm.DB, network, addrStr string, deltaSat int64, blockTime int64) {
+// Returns true if a new address row was created.
+func (s *Scanner) updateAddressBalance(dbTx *gorm.DB, network, addrStr string, deltaSat int64, blockTime int64) bool {
 	var addr models.Address
 	result := dbTx.Where("address = ? AND network = ?", addrStr, network).First(&addr)
 
 	if result.Error == gorm.ErrRecordNotFound {
-		// Create new address
 		received := int64(0)
 		sent := int64(0)
 		if deltaSat > 0 {
@@ -821,6 +869,12 @@ func (s *Scanner) updateAddressBalance(dbTx *gorm.DB, network, addrStr string, d
 			LastSeenAt:    blockTime,
 		}
 		dbTx.Create(&newAddr)
+		// Increment cached addr_count and circulating_supply
+		db.DB.Model(&models.Network{}).Where("symbol = ?", network).Updates(map[string]interface{}{
+			"addr_count":          gorm.Expr("addr_count + 1"),
+			"circulating_supply":  gorm.Expr("circulating_supply + ?", deltaSat),
+		})
+		return true
 	} else if result.Error == nil {
 		updates := map[string]interface{}{
 			"balance":      gorm.Expr("balance + ?", deltaSat),
@@ -833,7 +887,14 @@ func (s *Scanner) updateAddressBalance(dbTx *gorm.DB, network, addrStr string, d
 			updates["total_sent"] = gorm.Expr("total_sent + ?", -deltaSat)
 		}
 		dbTx.Model(&addr).Updates(updates)
+		// Update circulating supply for existing address
+		if deltaSat != 0 {
+			db.DB.Model(&models.Network{}).Where("symbol = ?", network).
+				Update("circulating_supply", gorm.Expr("circulating_supply + ?", deltaSat))
+		}
+		return false
 	}
+	return false
 }
 
 // extractAddressFromVout extracts the address from a btcjson.Vout, falling back to raw JSON.

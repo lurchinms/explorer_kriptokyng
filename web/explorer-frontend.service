@@ -1,0 +1,25 @@
+[Unit]
+Description=Kriptokyng Explorer Frontend (Next.js)
+After=network.target
+
+[Service]
+Type=simple
+User=pool
+WorkingDirectory=/home/pool/explorer_kriptokyng/web
+ExecStart=/usr/bin/node /home/pool/explorer_kriptokyng/web/node_modules/.bin/next start -p 3005
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=explorer-frontend
+
+# Environment
+Environment=NODE_ENV=production
+Environment=PORT=3005
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

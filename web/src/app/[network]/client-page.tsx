@@ -1,22 +1,25 @@
 "use client";
 
-import { useEffect, useState, useCallback, use } from "react";
-import Link from "next/link";
-import {
-  Database, Activity, TrendingUp, Zap, Clock, Blocks, Search,
-  ChevronRight, ArrowRight, Wallet, ExternalLink, Box
-} from "lucide-react";
-import { FaGithub, FaTwitter, FaDiscord, FaTelegram, FaGlobe } from "react-icons/fa";
-import { Navbar } from "@/components/Navbar";
 import { AdBanner } from "@/components/AdBanner";
+import { Navbar } from "@/components/Navbar";
 import { config } from "@/lib/config";
 import {
-  Block, Transaction, Address, CoinInfo,
-  PaginatedResponse, satoshiToDisplay, timeAgo, abbreviateNumber
+  abbreviateNumber,
+  Block,
+  CoinInfo,
+  PaginatedResponse, satoshiToDisplay, timeAgo,
+  Transaction
 } from "@/lib/types";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import {
+  ArrowRight,
+  Box,
+  Database,
+  Search,
+  Zap
+} from "lucide-react";
+import Link from "next/link";
+import { use, useCallback, useEffect, useState } from "react";
+import { FaDiscord, FaGithub, FaGlobe, FaTelegram, FaTwitter } from "react-icons/fa";
 
 export default function CoinExplorer({ params }: { params: Promise<{ network: string }> }) {
   const { network } = use(params);
@@ -26,7 +29,7 @@ export default function CoinExplorer({ params }: { params: Promise<{ network: st
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isMounted, setIsMounted] = useState(false);
-  const [searchResults, setSearchResults] = useState<Array<{type: string; value: string; label: string}>>([]);
+  const [searchResults, setSearchResults] = useState<Array<{ type: string; value: string; label: string }>>([]);
   const [showResults, setShowResults] = useState(false);
 
   useEffect(() => { setIsMounted(true); }, []);
@@ -34,9 +37,7 @@ export default function CoinExplorer({ params }: { params: Promise<{ network: st
   const themeColor = coinInfo?.color || "#3b82f6";
 
   const fetchData = useCallback(async () => {
-    setIsLoading(true);
     try {
-      // Fetch coin info
       const coinsRes = await fetch(`${config.apiUrl}/coins`);
       if (coinsRes.ok) {
         const coins: CoinInfo[] = await coinsRes.json();
@@ -44,14 +45,12 @@ export default function CoinExplorer({ params }: { params: Promise<{ network: st
         if (match) setCoinInfo(match);
       }
 
-      // Fetch latest blocks
       const blocksRes = await fetch(`${config.apiUrl}/${network}/blocks?limit=10`);
       if (blocksRes.ok) {
         const blocksData: PaginatedResponse<Block> = await blocksRes.json();
         setLatestBlocks(blocksData.data || []);
       }
 
-      // Fetch latest transactions
       const txsRes = await fetch(`${config.apiUrl}/${network}/txs?limit=10`);
       if (txsRes.ok) {
         const txsData: PaginatedResponse<Transaction> = await txsRes.json();
@@ -59,16 +58,56 @@ export default function CoinExplorer({ params }: { params: Promise<{ network: st
       }
     } catch (err) {
       console.error("Failed to fetch data:", err);
-    } finally {
-      setIsLoading(false);
     }
   }, [network]);
 
+  // Initial load (shows loading state)
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 15000);
-    return () => clearInterval(interval);
+    setIsLoading(true);
+    fetchData().finally(() => setIsLoading(false));
   }, [fetchData]);
+
+  // SSE: live updates without loading flash
+  useEffect(() => {
+    const url = `${config.apiUrl.replace(/^http/, "ws").replace(/\/api$/, "")}/api/${network}/events`;
+    // SSE uses normal HTTP, not WebSocket — use fetch with ReadableStream or EventSource
+    const es = new EventSource(`${config.apiUrl}/${network}/events`);
+
+    es.onmessage = (evt) => {
+      try {
+        const block: Block = JSON.parse(evt.data);
+        if (block && block.hash) {
+          // Prepend new block to list, keep max 10
+          setLatestBlocks(prev => [block, ...prev].slice(0, 10));
+          // Also refresh txs and coin info silently in background
+          fetch(`${config.apiUrl}/${network}/txs?limit=10`)
+            .then(r => r.ok ? r.json() : null)
+            .then(d => { if (d?.data) setLatestTxs(d.data); })
+            .catch(() => { });
+          fetch(`${config.apiUrl}/coins`)
+            .then(r => r.ok ? r.json() : null)
+            .then(coins => {
+              if (coins) {
+                const match = coins.find((c: CoinInfo) => c.symbol.toLowerCase() === network.toLowerCase());
+                if (match) setCoinInfo(match);
+              }
+            })
+            .catch(() => { });
+        }
+      } catch { }
+    };
+
+    es.onerror = () => {
+      es.close();
+      // Fallback: reconnect after 5s
+      setTimeout(() => {
+        // EventSource will be recreated on next effect run, so just trigger a fetch
+        fetchData();
+      }, 5000);
+    };
+
+    return () => es.close();
+  }, [network, fetchData]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +132,7 @@ export default function CoinExplorer({ params }: { params: Promise<{ network: st
       fetch(`${config.apiUrl}/${network}/search?q=${encodeURIComponent(searchQuery)}`)
         .then(r => r.json())
         .then(data => { setSearchResults(data.results || []); setShowResults(true); })
-        .catch(() => {});
+        .catch(() => { });
     }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery, network]);
@@ -145,11 +184,10 @@ export default function CoinExplorer({ params }: { params: Promise<{ network: st
                     className="flex items-center gap-3 px-4 py-3 hover:bg-white/5 transition-colors border-b border-white/5 last:border-0"
                     onClick={() => setShowResults(false)}
                   >
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                      r.type === "block" ? "bg-purple-500/10 text-purple-400" :
-                      r.type === "transaction" ? "bg-blue-500/10 text-blue-400" :
-                      "bg-emerald-500/10 text-emerald-400"
-                    }`}>{r.type}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${r.type === "block" ? "bg-purple-500/10 text-purple-400" :
+                        r.type === "transaction" ? "bg-blue-500/10 text-blue-400" :
+                          "bg-emerald-500/10 text-emerald-400"
+                      }`}>{r.type}</span>
                     <span className="text-sm font-mono text-white/70 truncate">{r.label}</span>
                   </Link>
                 ))}

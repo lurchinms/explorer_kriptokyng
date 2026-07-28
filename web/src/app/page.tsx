@@ -82,7 +82,7 @@ export default function Home() {
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-xs font-bold text-[#888] uppercase tracking-widest">Supported Networks</h2>
             <a
-              href="mailto:kriptokyng@gmail.com"
+              href="mailto:support@kriptokyng.com"
               className="text-[10px] font-bold uppercase tracking-wider text-[#555] hover:text-white border border-white/10 hover:border-white/20 rounded-lg px-3 py-1.5 transition-colors"
             >
               List your coin
