@@ -1,0 +1,80 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { siteConfig } from '@/config/Site';
+
+// Keys are compared after lowercasing and removing "_" and "-",
+// so rpc_password, rpcPassword and RPC-Password all match.
+const BLOCKED_KEYS = new Set([
+  'rpcpassword',
+  'rpcuser',
+  'rpcusername',
+  'rpcauth',
+  'password',
+  'passwd',
+  'secret',
+  'apikey',
+  'privatekey',
+  'token',
+  'walletpassword',
+]);
+
+const normalize = (key: string) => key.toLowerCase().replace(/[_-]/g, '');
+
+function scrub(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(scrub);
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (BLOCKED_KEYS.has(normalize(key))) continue;
+      out[key] = scrub(val);
+    }
+    return out;
+  }
+  return value;
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const apiUrl = `${siteConfig.api.baseUrl}/pools`;
+
+    const searchParams = new URL(request.url).searchParams.toString();
+    const queryString = searchParams ? `?${searchParams}` : '';
+    const fullUrl = `${apiUrl}${queryString}`;
+
+    const response = await fetch(fullUrl, {
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      cache: 'no-store',
+    });
+
+    const raw = await response.text();
+
+    let body: string;
+    try {
+      body = JSON.stringify(scrub(JSON.parse(raw)));
+    } catch {
+      // Fail closed: never forward an unparseable upstream body
+      return NextResponse.json(
+        { error: 'Invalid response from upstream API' },
+        { status: 502 }
+      );
+    }
+
+    return new NextResponse(body, {
+      status: response.status,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+        Expires: '0',
+      },
+    });
+  } catch (error) {
+    console.error('API proxy error:', error);
+    return NextResponse.json(
+      { error: 'Failed to fetch data from API' },
+      { status: 500 }
+    );
+  }
+}

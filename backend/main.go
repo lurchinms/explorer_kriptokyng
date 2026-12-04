@@ -260,7 +260,7 @@ func main() {
 			db.DB.Where("network = ?", network).Order("number desc").First(&latestBlock)
 
 			c.JSON(http.StatusOK, gin.H{
-				"network":           net,
+				"network":           toPublicNetwork(net),
 				"indexed_blocks":    net.BlockCount,
 				"indexed_txs":       net.TxCount,
 				"indexed_addresses": net.AddrCount,
