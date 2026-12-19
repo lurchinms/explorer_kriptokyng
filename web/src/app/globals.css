@@ -50,25 +50,25 @@
 
 @layer base {
   :root {
-    --background: 222 60% 7%;
+    --background: 222 70% 12%;
     --foreground: 210 40% 98%;
-    --card: 222 55% 10%;
+    --card: 222 62% 16%;
     --card-foreground: 210 40% 98%;
-    --popover: 222 55% 10%;
+    --popover: 222 62% 16%;
     --popover-foreground: 210 40% 98%;
-    --primary: 222 80% 62%;
-    --primary-foreground: 222 60% 7%;
-    --secondary: 222 45% 15%;
+    --primary: 222 90% 65%;
+    --primary-foreground: 222 70% 12%;
+    --secondary: 222 55% 21%;
     --secondary-foreground: 210 40% 98%;
-    --muted: 222 45% 15%;
-    --muted-foreground: 215 25% 62%;
-    --accent: 222 45% 19%;
+    --muted: 222 55% 21%;
+    --muted-foreground: 215 30% 70%;
+    --accent: 222 55% 26%;
     --accent-foreground: 210 40% 98%;
     --destructive: 0 62.8% 50%;
     --destructive-foreground: 210 40% 98%;
-    --border: 222 40% 22%;
-    --input: 222 40% 22%;
-    --ring: 222 80% 58%;
+    --border: 222 50% 30%;
+    --input: 222 50% 30%;
+    --ring: 222 90% 62%;
     --radius: 0.5rem;
   }
 
@@ -112,14 +112,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: hsl(222 60% 7%);
+  background: hsl(222 70% 12%);
 }
 ::-webkit-scrollbar-thumb {
-  background: hsl(222 40% 28%);
+  background: hsl(222 50% 35%);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: hsl(222 40% 38%);
+  background: hsl(222 50% 45%);
 }
 
 /* Glow effect for cards */
@@ -152,7 +152,7 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--accent-color, hsl(222 80% 62%)), transparent);
+  background: linear-gradient(90deg, transparent, var(--accent-color, hsl(222 90% 65%)), transparent);
   opacity: 0;
   transition: opacity 0.3s ease;
 }
@@ -166,7 +166,7 @@
   100% { background-position: 200% 0; }
 }
 .shimmer {
-  background: linear-gradient(90deg, hsl(222 45% 15%) 25%, hsl(222 45% 21%) 50%, hsl(222 45% 15%) 75%);
+  background: linear-gradient(90deg, hsl(222 55% 21%) 25%, hsl(222 55% 28%) 50%, hsl(222 55% 21%) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
 }
