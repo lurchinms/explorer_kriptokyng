@@ -50,24 +50,24 @@
 
 @layer base {
   :root {
-    --background: 228 14% 5%;
+    --background: 222 60% 7%;
     --foreground: 210 40% 98%;
-    --card: 228 14% 8%;
+    --card: 222 55% 10%;
     --card-foreground: 210 40% 98%;
-    --popover: 228 14% 8%;
+    --popover: 222 55% 10%;
     --popover-foreground: 210 40% 98%;
     --primary: 217.2 91.2% 59.8%;
     --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 12%;
+    --secondary: 222 45% 15%;
     --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 12%;
-    --muted-foreground: 215 20.2% 55%;
-    --accent: 217.2 32.6% 15%;
+    --muted: 222 45% 15%;
+    --muted-foreground: 215 25% 62%;
+    --accent: 222 45% 19%;
     --accent-foreground: 210 40% 98%;
     --destructive: 0 62.8% 50%;
     --destructive-foreground: 210 40% 98%;
-    --border: 217.2 20% 15%;
-    --input: 217.2 20% 15%;
+    --border: 222 40% 22%;
+    --input: 222 40% 22%;
     --ring: 224.3 76.3% 48%;
     --radius: 0.5rem;
   }
@@ -112,14 +112,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: hsl(228 14% 5%);
+  background: hsl(222 60% 7%);
 }
 ::-webkit-scrollbar-thumb {
-  background: hsl(217.2 20% 20%);
+  background: hsl(222 40% 28%);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: hsl(217.2 20% 30%);
+  background: hsl(222 40% 38%);
 }
 
 /* Glow effect for cards */
@@ -166,7 +166,7 @@
   100% { background-position: 200% 0; }
 }
 .shimmer {
-  background: linear-gradient(90deg, hsl(217.2 32.6% 12%) 25%, hsl(217.2 32.6% 18%) 50%, hsl(217.2 32.6% 12%) 75%);
+  background: linear-gradient(90deg, hsl(222 45% 15%) 25%, hsl(222 45% 21%) 50%, hsl(222 45% 15%) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
 }
