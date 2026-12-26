@@ -14,8 +14,8 @@ export function Footer() {
       .catch(() => {});
   }, []);
 
-  const footerText = "Developed by Soosho";
-  const footerLink = "https://github.com/soosho";
+  const footerText = "Developed by Kriptokyng";
+  const footerLink = "https://github.com/lurchinms";
 
   return (
     <footer className="border-t border-border bg-background py-8 mt-auto">

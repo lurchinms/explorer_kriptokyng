@@ -278,9 +278,9 @@ export default function AddressDetail({ params }: { params: Promise<{ network: s
                     </div>
                   </div>
                   <span className={`text-xs font-bold whitespace-nowrap ml-4 ${
-                    entry.direction === "in" ? "text-emerald-400" : "text-rose-400"
+                    (entry.direction === "out" || (entry.direction === "in" && entry.is_spent)) ? "text-rose-400" : "text-emerald-400"
                   }`}>
-                    {entry.direction === "in" ? "+" : "-"}{satoshiToDisplay(entry.value)} {coinSymbol}
+                    {(entry.direction === "out" || (entry.direction === "in" && entry.is_spent)) ? "-" : "+"}{satoshiToDisplay(entry.value)} {coinSymbol}
                   </span>
                 </div>
               ))
