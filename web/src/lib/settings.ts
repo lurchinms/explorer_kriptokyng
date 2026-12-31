@@ -8,8 +8,6 @@ export interface SiteSettings {
   favicon_url: string;
   og_image_url: string;
   google_analytics_id: string;
-  footer_text: string;
-  footer_link: string;
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
@@ -29,11 +27,6 @@ export async function getSiteSettings(): Promise<SiteSettings> {
       favicon_url: "/favicon.ico",
       og_image_url: "",
       google_analytics_id: "",
-      footer_text: "Developed by Soosho",
-      footer_link: "https://github.com/soosho",
     };
   }
 }
-
-
-
