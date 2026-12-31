@@ -184,10 +184,12 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 			log.Printf("[Scanner:%s] Reorg detection error: %v", network, err)
 		} else if reorgDepth > 0 {
 			log.Printf("[Scanner:%s] ⚠️  REORG detected at depth %d! Rolling back...", network, reorgDepth)
-			s.handleReorg(network, latestDBBlock.Number-int64(reorgDepth))
-			// Re-fetch the latest DB block after rollback
-			db.DB.Where("network = ?", network).Order("number desc").First(&latestDBBlock)
-			startHeight = latestDBBlock.Number + 1
+			forkHeight := latestDBBlock.Number - int64(reorgDepth)
+			if err := s.handleReorg(network, forkHeight); err != nil {
+				return fmt.Errorf("failed to roll back to block %d: %w", forkHeight, err)
+			}
+			// Resume right after the fork point so every replaced block is re-indexed
+			startHeight = forkHeight + 1
 		}
 	}
 
@@ -430,7 +432,9 @@ func (s *Scanner) detectReorg(network string, latestBlock models.Block) (int, er
 		var dbBlock models.Block
 		db.DB.Where("network = ? AND number = ?", network, checkHeight).First(&dbBlock)
 		if dbBlock.ID == 0 {
-			break
+			// Height was never indexed, so it can't confirm the fork point: keep walking back
+			depth++
+			continue
 		}
 
 		rpcHash, err := s.rpc.GetBlockHash(network, checkHeight)
@@ -447,46 +451,121 @@ func (s *Scanner) detectReorg(network string, latestBlock models.Block) (int, er
 	return depth, nil
 }
 
-// handleReorg removes blocks and associated data from the given height onwards.
-func (s *Scanner) handleReorg(network string, fromHeight int64) {
-	log.Printf("[Scanner:%s] Rolling back blocks from height %d onwards", network, fromHeight)
+// handleReorg removes all blocks above forkHeight and undoes their effect on outputs,
+// address totals and network counters. It runs in one DB transaction, so a failure
+// leaves the index unchanged.
+//
+// Rows are deleted permanently (Unscoped). Soft-deleted rows would keep occupying the
+// unique indexes and block the replacement blocks and re-mined transactions.
+func (s *Scanner) handleReorg(network string, forkHeight int64) error {
+	log.Printf("[Scanner:%s] Rolling back blocks above height %d", network, forkHeight)
 
-	// Get blocks being removed
-	var blocks []models.Block
-	db.DB.Where("network = ? AND number > ?", network, fromHeight).Find(&blocks)
-
-	for _, block := range blocks {
-		// Delete transaction inputs & outputs for this block's transactions
-		var txs []models.Transaction
-		db.DB.Where("network = ? AND block_hash = ?", network, block.Hash).Find(&txs)
-
-		for _, tx := range txs {
-			db.DB.Where("tx_hash = ? AND network = ?", tx.Hash, network).Delete(&models.TransactionInput{})
-			db.DB.Where("tx_hash = ? AND network = ?", tx.Hash, network).Delete(&models.TransactionOutput{})
+	var removedBlocks int
+	err := db.DB.Transaction(func(dbTx *gorm.DB) error {
+		// Unscoped also picks up rows soft-deleted by earlier versions of this rollback
+		var blocks []models.Block
+		if err := dbTx.Unscoped().Where("network = ? AND number > ?", network, forkHeight).Find(&blocks).Error; err != nil {
+			return err
 		}
 
-		// Delete transactions
-		db.DB.Where("network = ? AND block_hash = ?", network, block.Hash).Delete(&models.Transaction{})
-	}
+		var indexedBlocks, removedTxs, supplyDelta int64
+		for _, block := range blocks {
+			if !block.DeletedAt.Valid {
+				removedBlocks++
+				if block.IsIndexed {
+					indexedBlocks++
+				}
+			}
 
-	// Delete blocks
-	db.DB.Where("network = ? AND number > ?", network, fromHeight).Delete(&models.Block{})
+			var txs []models.Transaction
+			if err := dbTx.Unscoped().Preload("Inputs").Preload("Outputs").
+				Where("network = ? AND block_hash = ?", network, block.Hash).Find(&txs).Error; err != nil {
+				return err
+			}
 
-	if len(blocks) > 0 {
-		blockHashes := make([]string, len(blocks))
-		for i, b := range blocks {
-			blockHashes[i] = b.Hash
+			for _, tx := range txs {
+				if !tx.DeletedAt.Valid {
+					removedTxs++
+				}
+				delta, err := s.revertTransaction(dbTx, network, tx)
+				if err != nil {
+					return err
+				}
+				supplyDelta += delta
+			}
+
+			if err := dbTx.Unscoped().Where("network = ? AND block_hash = ?", network, block.Hash).
+				Delete(&models.Transaction{}).Error; err != nil {
+				return err
+			}
 		}
-		var removedTxCount int64
-		db.DB.Model(&models.Transaction{}).Where("network = ? AND block_hash IN ?", network, blockHashes).Count(&removedTxCount)
 
-		db.DB.Model(&models.Network{}).Where("symbol = ?", network).Updates(map[string]interface{}{
-			"block_count": gorm.Expr("GREATEST(block_count - ?, 0)", len(blocks)),
-			"tx_count":    gorm.Expr("GREATEST(tx_count - ?, 0)", removedTxCount),
-		})
+		if err := dbTx.Unscoped().Where("network = ? AND number > ?", network, forkHeight).
+			Delete(&models.Block{}).Error; err != nil {
+			return err
+		}
+
+		return dbTx.Model(&models.Network{}).Where("symbol = ?", network).Updates(map[string]interface{}{
+			"block_count":        gorm.Expr("GREATEST(block_count - ?, 0)", indexedBlocks),
+			"tx_count":           gorm.Expr("GREATEST(tx_count - ?, 0)", removedTxs),
+			"circulating_supply": gorm.Expr("circulating_supply - ?", supplyDelta),
+		}).Error
+	})
+	if err != nil {
+		return err
 	}
 
-	log.Printf("[Scanner:%s] Rollback complete. Removed %d blocks.", network, len(blocks))
+	log.Printf("[Scanner:%s] Rollback complete. Removed %d blocks.", network, removedBlocks)
+	return nil
+}
+
+// revertTransaction undoes processTransactionFromRaw for one transaction: it releases the
+// outputs it spent, reverses its address changes and deletes its inputs and outputs.
+// Returns the net amount the transaction had added to address balances.
+func (s *Scanner) revertTransaction(dbTx *gorm.DB, network string, tx models.Transaction) (int64, error) {
+	deltas := make(map[string]int64)
+	for _, in := range tx.Inputs {
+		if in.Address != "" {
+			deltas[in.Address] -= in.Value
+		}
+		if err := dbTx.Model(&models.TransactionOutput{}).
+			Where("tx_hash = ? AND vout_index = ? AND network = ? AND spent_by_tx_hash = ?", in.PrevTxHash, in.PrevVoutIndex, network, tx.Hash).
+			Updates(map[string]interface{}{"is_spent": false, "spent_by_tx_hash": ""}).Error; err != nil {
+			return 0, err
+		}
+	}
+	for _, out := range tx.Outputs {
+		if out.Address != "" {
+			deltas[out.Address] += out.Value
+		}
+	}
+
+	// Mirrors updateAddressBalance, which records the net change per address
+	var total int64
+	for addr, delta := range deltas {
+		if delta == 0 {
+			continue
+		}
+		total += delta
+		updates := map[string]interface{}{
+			"balance":  gorm.Expr("balance - ?", delta),
+			"tx_count": gorm.Expr("GREATEST(tx_count - 1, 0)"),
+		}
+		if delta > 0 {
+			updates["total_received"] = gorm.Expr("total_received - ?", delta)
+		} else {
+			updates["total_sent"] = gorm.Expr("total_sent - ?", -delta)
+		}
+		if err := dbTx.Model(&models.Address{}).Where("address = ? AND network = ?", addr, network).
+			Updates(updates).Error; err != nil {
+			return 0, err
+		}
+	}
+
+	if err := dbTx.Where("tx_hash = ? AND network = ?", tx.Hash, network).Delete(&models.TransactionInput{}).Error; err != nil {
+		return 0, err
+	}
+	return total, dbTx.Where("tx_hash = ? AND network = ?", tx.Hash, network).Delete(&models.TransactionOutput{}).Error
 }
 
 // repairMissingBlocks re-indexes blocks flagged as not fully indexed.

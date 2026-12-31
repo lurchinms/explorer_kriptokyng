@@ -450,7 +450,9 @@ func main() {
 			db.DB.Model(&models.TransactionInput{}).Where("network = ? AND address = ?", network, addressStr).Count(&totalInputs)
 			total := totalOutputs + totalInputs
 
-			// Database-level paginated UNION query to avoid loading all rows into memory
+			// Database-level paginated UNION query to avoid loading all rows into memory.
+			// Inputs and outputs have independent ID sequences, so their IDs can't be
+			// compared with each other: order by the transaction's block instead.
 			type HistoryEntry struct {
 				ID        uint   `json:"-"`
 				TxHash    string `json:"tx_hash"`
@@ -463,7 +465,7 @@ func main() {
 
 			var history []HistoryEntry
 			unionSQL := `
-				SELECT id, tx_hash, value, direction, vout_index, is_spent, spent_by_tx_hash
+				SELECT combined.id, combined.tx_hash, value, direction, vout_index, is_spent, spent_by_tx_hash
 				FROM (
 					(SELECT id, tx_hash, value, 'in' AS direction, vout_index, is_spent, spent_by_tx_hash
 					 FROM transaction_outputs
@@ -473,11 +475,14 @@ func main() {
 					 FROM transaction_inputs
 					 WHERE network = ? AND address = ?)
 				) AS combined
-				ORDER BY id DESC LIMIT ? OFFSET ?`
+				LEFT JOIN transactions t ON t.hash = combined.tx_hash AND t.network = ?
+				ORDER BY t.block_height DESC NULLS LAST, t.id DESC, direction DESC, combined.id DESC
+				LIMIT ? OFFSET ?`
 
 			db.DB.Raw(unionSQL,
 				network, addressStr,
 				network, addressStr,
+				network,
 				limit, offset,
 			).Scan(&history)
 
