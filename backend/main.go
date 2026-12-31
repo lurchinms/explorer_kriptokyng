@@ -1429,7 +1429,7 @@ func main() {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		if req.Password == config.AppConfig.AdminPassword {
+		if isAdminPassword(req.Password) {
 			c.JSON(http.StatusOK, gin.H{"status": "ok", "token": config.AppConfig.AdminPassword})
 		} else {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid password"})
@@ -1474,6 +1474,13 @@ func handleManualReindex(rpc *blockchain.MultiChainClient, network string, from,
 	log.Printf("[Admin] Reindex complete for %s: blocks %d-%d", network, from, to)
 }
 
+// isAdminPassword reports whether s is the configured admin password.
+// It always fails when none is configured, so an empty token never grants access.
+func isAdminPassword(s string) bool {
+	admin := config.AppConfig.AdminPassword
+	return admin != "" && s == admin
+}
+
 // adminAuthMiddleware checks for the admin password in the Authorization header.
 func adminAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -1484,7 +1491,7 @@ func adminAuthMiddleware() gin.HandlerFunc {
 		if token == "" {
 			token = c.Query("token")
 		}
-		if token != config.AppConfig.AdminPassword {
+		if !isAdminPassword(token) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 			return
 		}
