@@ -43,12 +43,19 @@ func LoadConfig() {
 		Port:           getEnv("PORT", "8080"),
 		DBHost:         getEnv("DB_HOST", "localhost"),
 		DBUser:         getEnv("DB_USER", "postgres"),
-		DBPassword:     getEnv("DB_PASSWORD", "anakkeren123"),
+		DBPassword:     getEnv("DB_PASSWORD", ""),
 		DBName:         getEnv("DB_NAME", "BLOCKEXPLORER2"),
 		DBPort:         getEnv("DB_PORT", "5432"),
 		DefaultNetwork: getEnv("DEFAULT_NETWORK", "BC2"),
 		Coins:          coins,
-		AdminPassword:  getEnv("ADMIN_PASSWORD", "admin123"),
+		AdminPassword:  getEnv("ADMIN_PASSWORD", ""),
+	}
+
+	if AppConfig.DBPassword == "" {
+		log.Println("WARNING: DB_PASSWORD is not set")
+	}
+	if AppConfig.AdminPassword == "" {
+		log.Println("WARNING: ADMIN_PASSWORD is not set, admin access is disabled")
 	}
 
 	log.Printf("Configuration loaded. Enabled coins: %v", AppConfig.Coins)
