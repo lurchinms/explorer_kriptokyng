@@ -283,13 +283,13 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 					}
 				}
 
-				prefetchMutex.Lock()
-				prefetchBuffer[h] = data
-				prefetchMutex.Unlock()
-			}
-		}()
-	}
-	// --- End Concurrency Setup ---
+			prefetchMutex.Lock()
+			prefetchBuffer[h] = data
+			prefetchMutex.Unlock()
+		}
+	}()
+}
+// --- End Concurrency Setup ---
 
 	for h := startHeight; h <= rpcHeight; h++ {
 		var data fetchedBlockData
@@ -332,18 +332,18 @@ func (s *Scanner) syncLatestBlocks(network string) error {
 
 			if len(data.legacyTxs) > 0 {
 				dummyBlock := &btcjson.GetBlockVerboseTxResult{
-					Hash:         data.blockVerbose.Hash,
-					Height:       data.blockVerbose.Height,
-					Time:         data.blockVerbose.Time,
-					PreviousHash: data.blockVerbose.PreviousHash,
-					MerkleRoot:   data.blockVerbose.MerkleRoot,
-					Version:      data.blockVerbose.Version,
-					Size:         data.blockVerbose.Size,
-					Weight:       data.blockVerbose.Weight,
-					Bits:         data.blockVerbose.Bits,
-					Nonce:        uint32(data.blockVerbose.Nonce),
-					Difficulty:   data.blockVerbose.Difficulty,
-					Tx:           data.legacyTxs,
+					Hash:          data.blockVerbose.Hash,
+					Height:        data.blockVerbose.Height,
+					Time:          data.blockVerbose.Time,
+					PreviousHash:  data.blockVerbose.PreviousHash,
+					MerkleRoot:    data.blockVerbose.MerkleRoot,
+					Version:       data.blockVerbose.Version,
+					Size:          data.blockVerbose.Size,
+					Weight:        data.blockVerbose.Weight,
+					Bits:          data.blockVerbose.Bits,
+					Nonce:         uint32(data.blockVerbose.Nonce),
+					Difficulty:    data.blockVerbose.Difficulty,
+					Tx:            data.legacyTxs,
 				}
 				s.ProcessBlockDetailsTx(network, dummyBlock, nil)
 			}
@@ -539,17 +539,17 @@ func (s *Scanner) ProcessBlockDetails(network string, blockVerbose *btcjson.GetB
 	// For legacy nodes: fetch each TX individually via GetRawTransactionVerbose
 	// First, construct a dummy block blockVerboseTxResult just for the header info
 	dummyBlock := &btcjson.GetBlockVerboseTxResult{
-		Hash:         blockVerbose.Hash,
-		Height:       blockVerbose.Height,
-		Time:         blockVerbose.Time,
-		PreviousHash: blockVerbose.PreviousHash,
-		MerkleRoot:   blockVerbose.MerkleRoot,
-		Version:      blockVerbose.Version,
-		Size:         blockVerbose.Size,
-		Weight:       blockVerbose.Weight,
-		Bits:         blockVerbose.Bits,
-		Nonce:        uint32(blockVerbose.Nonce),
-		Difficulty:   blockVerbose.Difficulty,
+		Hash:          blockVerbose.Hash,
+		Height:        blockVerbose.Height,
+		Time:          blockVerbose.Time,
+		PreviousHash:  blockVerbose.PreviousHash,
+		MerkleRoot:    blockVerbose.MerkleRoot,
+		Version:       blockVerbose.Version,
+		Size:          blockVerbose.Size,
+		Weight:        blockVerbose.Weight,
+		Bits:          blockVerbose.Bits,
+		Nonce:         uint32(blockVerbose.Nonce),
+		Difficulty:    blockVerbose.Difficulty,
 	}
 
 	// Fetch all raw txs concurrently
@@ -695,14 +695,7 @@ func (s *Scanner) processTransactionFromRaw(dbTx *gorm.DB, network string, rawTx
 	var isCoinbase bool
 	var inputsToInsert []models.TransactionInput
 	var outputsToInsert []models.TransactionOutput
-	type balDelta struct{ recv, sent int64 }
-	balancesToUpdate := make(map[string]*balDelta)
-	getDelta := func(a string) *balDelta {
-		if balancesToUpdate[a] == nil {
-			balancesToUpdate[a] = &balDelta{}
-		}
-		return balancesToUpdate[a]
-	}
+	var balancesToUpdate = make(map[string]int64)
 
 	// Prepare inputs
 	for _, vin := range rawTx.Vin {
@@ -744,7 +737,7 @@ func (s *Scanner) processTransactionFromRaw(dbTx *gorm.DB, network string, rawTx
 		})
 
 		if addrStr != "" {
-			getDelta(addrStr).sent += valueSat
+			balancesToUpdate[addrStr] -= valueSat
 		}
 	}
 
@@ -793,7 +786,7 @@ func (s *Scanner) processTransactionFromRaw(dbTx *gorm.DB, network string, rawTx
 		})
 
 		if addrStr != "" {
-			getDelta(addrStr).recv += valueSat
+			balancesToUpdate[addrStr] += valueSat
 		}
 	}
 
@@ -844,43 +837,62 @@ func (s *Scanner) processTransactionFromRaw(dbTx *gorm.DB, network string, rawTx
 	}
 
 	// 4. Update address balances
-	for addr, d := range balancesToUpdate {
-		if d.recv != 0 || d.sent != 0 {
-			s.updateAddressBalance(dbTx, network, addr, d.recv, d.sent, block.Time)
+	for addr, delta := range balancesToUpdate {
+		if delta != 0 {
+			s.updateAddressBalance(dbTx, network, addr, delta, block.Time)
 		}
 	}
 }
 
 // updateAddressBalance atomically updates an address's balance, using upsert.
 // Returns true if a new address row was created.
-func (s *Scanner) updateAddressBalance(dbTx *gorm.DB, network, addrStr string, recvSat, sentSat int64, blockTime int64) bool {
-	netSat := recvSat - sentSat
+func (s *Scanner) updateAddressBalance(dbTx *gorm.DB, network, addrStr string, deltaSat int64, blockTime int64) bool {
 	var addr models.Address
 	result := dbTx.Where("address = ? AND network = ?", addrStr, network).First(&addr)
 
 	if result.Error == gorm.ErrRecordNotFound {
-		dbTx.Create(&models.Address{
-			Address: addrStr, Network: network, Balance: netSat,
-			TotalReceived: recvSat, TotalSent: sentSat, TxCount: 1,
-			FirstSeenAt: blockTime, LastSeenAt: blockTime,
-		})
+		received := int64(0)
+		sent := int64(0)
+		if deltaSat > 0 {
+			received = deltaSat
+		} else {
+			sent = -deltaSat
+		}
+		newAddr := models.Address{
+			Address:       addrStr,
+			Network:       network,
+			Balance:       deltaSat,
+			TotalReceived: received,
+			TotalSent:     sent,
+			TxCount:       1,
+			FirstSeenAt:   blockTime,
+			LastSeenAt:    blockTime,
+		}
+		dbTx.Create(&newAddr)
+		// Increment cached addr_count and circulating_supply
 		db.DB.Model(&models.Network{}).Where("symbol = ?", network).Updates(map[string]interface{}{
-			"addr_count":         gorm.Expr("addr_count + 1"),
-			"circulating_supply": gorm.Expr("circulating_supply + ?", netSat),
+			"addr_count":          gorm.Expr("addr_count + 1"),
+			"circulating_supply":  gorm.Expr("circulating_supply + ?", deltaSat),
 		})
 		return true
 	} else if result.Error == nil {
-		dbTx.Model(&addr).Updates(map[string]interface{}{
-			"balance":        gorm.Expr("balance + ?", netSat),
-			"total_received": gorm.Expr("total_received + ?", recvSat),
-			"total_sent":     gorm.Expr("total_sent + ?", sentSat),
-			"tx_count":       gorm.Expr("tx_count + 1"),
-			"last_seen_at":   blockTime,
-		})
-		if netSat != 0 {
-			db.DB.Model(&models.Network{}).Where("symbol = ?", network).
-				Update("circulating_supply", gorm.Expr("circulating_supply + ?", netSat))
+		updates := map[string]interface{}{
+			"balance":      gorm.Expr("balance + ?", deltaSat),
+			"tx_count":     gorm.Expr("tx_count + 1"),
+			"last_seen_at": blockTime,
 		}
+		if deltaSat > 0 {
+			updates["total_received"] = gorm.Expr("total_received + ?", deltaSat)
+		} else {
+			updates["total_sent"] = gorm.Expr("total_sent + ?", -deltaSat)
+		}
+		dbTx.Model(&addr).Updates(updates)
+		// Update circulating supply for existing address
+		if deltaSat != 0 {
+			db.DB.Model(&models.Network{}).Where("symbol = ?", network).
+				Update("circulating_supply", gorm.Expr("circulating_supply + ?", deltaSat))
+		}
+		return false
 	}
 	return false
 }
